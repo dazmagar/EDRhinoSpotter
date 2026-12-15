@@ -247,7 +247,9 @@ def build(parent, updates=True, docked=False, exit_for_setup=None):
                   hotkey.SCAN: lambda: _on_ui(open_scan),
                   hotkey.TRACE: lambda: _on_ui(tracelog.toggle, _frame),
                   hotkey.PLACED: lambda: _on_ui(tracelog.placed),
-                  hotkey.MARK: lambda: _on_ui(mark_key)})
+                  hotkey.MARK: lambda: _on_ui(mark_key),
+                  hotkey.SURVEY: lambda: _on_ui(minimap.survey_here),
+                  hotkey.GUIDE: lambda: _on_ui(minimap.survey_guide, _frame)})
     _check_hotkeys()
     # winfo_toplevel() on the Tk thread, inside the posted call, not on the press thread.
     press.start(lambda *release: _on_ui(lambda: press.released(_frame.winfo_toplevel(), *release)))

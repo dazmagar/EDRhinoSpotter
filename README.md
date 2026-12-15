@@ -154,6 +154,8 @@ Borderless or windowed mode only.
 | Ctrl+Alt+R | Plan rigs: drive the deposit border once, back to where you started |
 | Ctrl+Alt+P | Next rig (skip the one the arrow points at) |
 | Ctrl+Alt+X | Bookmark window over the game: Location, Rigs, Material, Amount, Density; Enter saves |
+| Ctrl+Alt+S | Scan points round the center: 6, 12, 18, none |
+| Ctrl+Alt+G | Arrow to the nearest scan point not done; again: off |
 
 You can change the keys in Settings. A key another program already holds does nothing: RhinoSpotter says so once in a popup and on the panel; pick another key in Settings.
 
@@ -161,6 +163,14 @@ You can change the keys in Settings. A key another program already holds does no
 The lap closes by itself when you are back within 10 m of the start (or press
 Ctrl+Alt+R again). Rigs are placed 80 m apart inside it and the arrow points at
 rig 1. Put the rig there; the arrow moves on to the next one.
+
+**Scan points:** for surveying from the air, the hexagon pattern of the Rhino
+Field Guide (4.3). Set the center, then Ctrl+Alt+S: six green diamonds 3.4 km
+out. Again: six more at 5.5 km, between the first six. Again: six more at 5.5 km,
+in line with the first. Ctrl+Alt+G points the arrow at the nearest one. Fly
+there, land where it says HERE, drive the Rhino out and scan: within 500 m the
+diamond is done and the arrow moves to the next. Diamonds past your border are
+left out.
 
 Each time you dock the SRV, a map picture is saved; **Share map** on a location line opens it.
 Gold circles mark the best 3 spots where 5+ rigs (4+ if there is no 5) fit within 1.25 km:

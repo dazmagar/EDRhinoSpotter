@@ -213,6 +213,14 @@ No tkinter anywhere in here.
   cruise. Every case that is not an arrow is its own state, because "wrong
   body" and "too high for coordinates" look identical from the cockpit and
   want opposite actions.
+- **[survey.py](rs_core/survey.py)** - scan points for an airborne survey:
+  CMDR Armchair's hexagon pattern (Rhino Field Guide v0.8, 4.3) as metres round
+  the map's centre. `RINGS`: six stops at 3.4 km, six at 5.5 km turned 30
+  degrees, six at 5.5 km in line; `points(rings)` keeps a stop's index when a
+  ring is added. `latlon()` is `measure.to_metres` backwards, for the guide
+  arrow. `reached()` within `DONE_M` (500 m) and `nearest()` not done. Which
+  rings are shown and which stops are done live on the map
+  (`Coverage.survey`, `Coverage.survey_done`), saved with it.
 - **[palette.py](rs_core/palette.py)** - the colours, once. Hex for tkinter,
   RGB tuples for PIL, one conversion function between them so the window and
   the cards cannot drift apart. They used to be two schemes and looked like
@@ -341,6 +349,11 @@ Everything in here imports tkinter.
   Bookmarks on the body are drawn as dots, read again when `database.revision()`
   moves - it is bumped on every committed bookmark write, and nothing else
   changes one, so nothing else re-reads.
+  Scan points: `survey_here()` (Ctrl+Alt+S) adds six stops of `rs_core.survey`
+  round a set centre per press, none past the border; `survey_guide()`
+  (Ctrl+Alt+G) hands the nearest stop not done to `overlay.start` with `hold`.
+  `_survey_visit()` on every SRV fix marks the stops within 500 m done and
+  moves the arrow on.
 
 ## Tests (`rs_tests/`)
 
@@ -392,6 +405,9 @@ Everything in here imports tkinter.
   `add_known`: fills gaps only, a scan or the commander's own count replaces
   Spansh's, an answer for a system already left is dropped; and whose count it
   is surviving a reload.
+- **test_survey.py** - the hexagon radii and bearings, stops keeping their
+  index, `latlon` against `to_metres` and the great circle at 79 degrees north,
+  done and nearest, the map's round trip, the three diamonds drawn.
 - **test_store.py** - round trip, system names Explorer refuses, a database
   or row that cannot be read, and the debounce: a
   burst is one write, the last change per key is the one written and two keys are both written, flush takes the
@@ -426,6 +442,9 @@ mapping the unit tests it replaced.
 - **gear_e2e.py** - the gear beside MATERIAL FILTER: placement, tooltip, the
   dialog saving `rhinospotter_materials` and refilling both lists; the
   Settings path of the same dialog.
+- **survey_e2e.py** - scan points and the arrow to them through
+  `minimap.update`: the three rings, done by the Rhino and not by the ship,
+  the arrow moving on, the border, a restart.
 - **rigradar_e2e.py** - scripted button state through the real press thread,
   `_on_ui`, Status.json, CSV and radar window; checks run on a driver thread
   because `_on_ui` needs the mainloop.

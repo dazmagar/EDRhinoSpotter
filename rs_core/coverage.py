@@ -184,6 +184,10 @@ class Coverage:
         # The body's ground key (rs_core.grounds), which picks the texture the
         # unpainted ground is drawn in. None: the plain background.
         self.ground = None
+        # Scan points (rs_core/survey.py): how many of survey.RINGS are shown,
+        # and the indices of the stops an SRV has been at. Round the set centre.
+        self.survey = 0
+        self.survey_done = set()
 
     def to_dict(self):
         """The map as coverstore writes it. New lists, so a writer on another
@@ -204,6 +208,9 @@ class Coverage:
             data["system_address"] = self.system_address
         if self.body_id is not None:
             data["body_id"] = self.body_id
+        if self.survey or self.survey_done:
+            data["survey"] = self.survey
+            data["survey_done"] = sorted(self.survey_done)
         return data
 
     @classmethod
@@ -223,6 +230,8 @@ class Coverage:
             cover.dropped = bool(drop)
             if drop:
                 cover.drop = (float(drop[0]), float(drop[1]))
+            cover.survey = int(data.get("survey") or 0)
+            cover.survey_done = {int(index) for index in data.get("survey_done") or ()}
         except (KeyError, TypeError, ValueError):
             return None
         cover.name = name
@@ -278,6 +287,7 @@ class Coverage:
         rebuilt around it from the saved points, and the rings follow."""
         self.origin = (lat, lon)
         self.centered = True
+        self.survey_done = set()        # the stops moved with the centre
         # A kept border point becomes the border, measured from this centre.
         if self.border_at is not None:
             self.border_m = math.hypot(*self.xy(*self.border_at))
@@ -827,6 +837,30 @@ def _scan_ring(image, side, r):
                  fill=palette.rgb(palette.MUTED), width=1)
 
 
+# Scan points (rs_core/survey.py): a hollow diamond to fly to, filled for the
+# one the arrow points at, small and dim once an SRV has been there.
+SURVEY = palette.rgb(palette.GOOD)
+SURVEY_DONE = _mix(palette.BG, palette.GOOD, 0.45)
+
+
+def _survey(image, points, side):
+    """A diamond per scan point at these pixel positions: (x, y, state), state
+    'todo', 'target' or 'done'."""
+    draw = ImageDraw.Draw(image)
+    bg = palette.rgb(palette.BG)
+    for cx, cy, state in points:
+        r = _mark_radius(side) * (1.0 if state == "done" else 1.5)
+        if not _on_map(image, cx, cy, r):
+            continue
+        diamond = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
+        if state == "todo":
+            # Lines, not polygon(width=): BG under the colour, readable on painted ground.
+            draw.line(diamond + diamond[:2], fill=bg, width=4, joint="curve")
+            draw.line(diamond + diamond[:2], fill=SURVEY, width=2, joint="curve")
+        else:
+            draw.polygon(diamond, fill=SURVEY if state == "target" else SURVEY_DONE, outline=bg)
+
+
 def _centre_radius(side):
     """The dot on the centre. _distances keeps its numbers off it: the dot is
     drawn last and would otherwise sit on top of one."""
@@ -1160,7 +1194,7 @@ def _marker(heading, size):
 
 
 def render(coverage, x, y, heading, side, marks=(), distances=False, view=VIEW_M, base=None,
-           ship=False, scan=False):
+           ship=False, scan=False, survey=()):
     """The map, side x side, the SRV at (x, y) in the middle, north up.
 
     A crop of the kept layer with the bookmarks and the marker on top - the
@@ -1176,6 +1210,7 @@ def render(coverage, x, y, heading, side, marks=(), distances=False, view=VIEW_M
 
     `ship` draws a dashed SCAN_RADIUS_M ring around (x, y): where an SRV dropped here scans (#27).
     `scan` draws a dotted 1 px SCAN_RADIUS_M ring around (x, y): the Rhino's scanner reach (#42).
+    `survey` are scan points, (x, y, state) in metres from the map's centre (_survey).
     """
     # The painted ground is never drawn finer than the full view needs: zoomed
     # in, a smaller crop of it is scaled up. Drawn at the zoomed scale, the
@@ -1199,6 +1234,8 @@ def render(coverage, x, y, heading, side, marks=(), distances=False, view=VIEW_M
     if distances:
         _distances(image, spots, side, centre, 1.0 / scale, size)
     _bookmarks(image, spots, side)
+    _survey(image, [(side / 2 + (mx - x) * scale, side / 2 - (my - y) * scale, state)
+                    for mx, my, state in survey], side)
     if centre is not None:
         _centre_mark(image, centre[0], centre[1], side)
     if ship:

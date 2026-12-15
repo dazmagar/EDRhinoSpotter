@@ -31,7 +31,7 @@ import webbrowser
 from tkinter import messagebox
 
 from rs_core import (arrow, cards, coverage, coverstore, database, grounds, guide, migrate,
-                     palette, rigplan, spansh, spotmark, store)
+                     palette, rigplan, spansh, spotmark, store, survey)
 from rs_core.logging import logger
 from rs_ui import hotkey, overlay, rigradar, uiscale
 
@@ -141,6 +141,7 @@ _golden = None           # tk.StringVar on the settings tab, metres
 _in_scan = None          # tk.BooleanVar on the settings tab; None: row not shown
 _rig_radar = None        # tk.BooleanVar on the settings tab
 _rig_choice = None       # tk.StringVar on the settings tab, a RIG_BUTTONS label
+_survey_target = None    # what the scan-point guide handed overlay.start, or None
 _placing = False         # in place-the-map mode: click-through off, drag to move
 _grab = None             # (pointer x, pointer y, window x, window y) while dragging
 _held = None             # the widget whose Tk grab place() took - EDMC's Settings dialog
@@ -477,6 +478,7 @@ def update(root, status, system=None, ids=None, ground=None):
         body, lat, lon, _, heading = fix
         _here = (lat, lon)
         in_reach = _coverage.add(lat, lon)
+        _survey_visit(lat, lon)
         index = spotmark.location_index(status)
         if index is not None:
             _coverage.location = index
@@ -574,6 +576,10 @@ def _show_map(root, status, system, lat, lon, heading, in_reach, body, ship=Fals
     header = _header(status, body, system)
     marks = tuple((*_coverage.xy(mlat, mlon), code, depleted, value, rigs)
                   for mlat, mlon, code, depleted, value, rigs in _bookmarks(system, body))
+    aimed = _survey_target["survey"] if _survey_guiding() else None
+    stops = tuple((sx, sy, "target" if index == aimed
+                   else "done" if index in _coverage.survey_done else "todo")
+                  for index, (sx, sy) in enumerate(_survey_spots()))
     # What a picture is of, at the precision it is drawn at: a map pixel of
     # movement and a frame of the marker. Anything finer redraws for nothing.
     view = coverage.view_m(zoom())
@@ -583,10 +589,10 @@ def _show_map(root, status, system, lat, lon, heading, in_reach, body, ship=Fals
              side, zoom(), where, in_reach, header, _coverage.version,
              _distances_shown(),
              tuple(round(v) for v in _coverage.anchor()), _coverage.centered,
-             _coverage.border_m, _hint(), marks, ship, _is_unmapped())
+             _coverage.border_m, _hint(), marks, ship, _is_unmapped(), stops)
     if state != _drawn:
         _draw(side, x, y, heading, in_reach, header, marks, _distances_shown(), base, view, ship,
-              not ship and scan_ring())
+              not ship and scan_ring(), stops)
         _drawn = state
     _place(side, where, rect, base)
 
@@ -619,12 +625,103 @@ def border_here():
                  else "minimap: border point kept until a centre is set")
 
 
+def _survey_spots():
+    """[(x, y)] metres of the scan points on the map in memory: Coverage.survey
+    rings round a set centre, none past the border."""
+    if _coverage is None or not _coverage.centered or _is_unmapped():
+        return []
+    return survey.points(min(_coverage.survey, survey.rings_within(_coverage.border_m)))
+
+
+def survey_here():
+    """The hotkey: six more scan points round the centre per press, none again
+    after the last ring. In the ship too, over a map with a centre."""
+    global _drawn, _notice
+    _drawn = None
+    if _coverage is None or not _coverage.centered or _is_unmapped():
+        _notice = ("scan points: set center", time.monotonic() + NOTICE_S)
+        return
+    most = survey.rings_within(_coverage.border_m)
+    if not most:
+        _notice = ("border too near for scan points", time.monotonic() + NOTICE_S)
+        return
+    _coverage.survey = (min(_coverage.survey, most) + 1) % (most + 1)
+    _remember()
+    if _survey_guiding() and _survey_target["survey"] >= len(_survey_spots()):
+        overlay.stop()
+    logger.debug(f"minimap: scan points hotkey, {len(_survey_spots())} shown")
+
+
+def survey_guide(root):
+    """The hotkey: the arrow (rs_ui/overlay) to the nearest scan point not done
+    from where Status.json says we are, or off when it is on one."""
+    global _drawn, _notice
+    _drawn = None
+    if _survey_guiding():
+        overlay.stop()
+        return
+    if not _survey_spots():
+        _notice = (f"no scan points: {hotkey.label(hotkey.SURVEY)}", time.monotonic() + NOTICE_S)
+        return
+    status = spotmark.read_status()
+    lat, lon = status.get("Latitude"), status.get("Longitude")
+    on_body = status.get("BodyName") == _coverage.body and lat is not None and lon is not None
+    if not _survey_aim(root, *(_coverage.xy(lat, lon) if on_body else (0.0, 0.0))):
+        _notice = ("all scan points done", time.monotonic() + NOTICE_S)
+
+
+def _survey_guiding():
+    """Whether the arrow is up on a scan point; another guide may have taken it."""
+    return _survey_target is not None and overlay.guiding(_survey_target)
+
+
+def _survey_aim(root, x, y):
+    """The arrow to the scan point nearest to (x, y) metres that is not done.
+    False when none is left. `root` is only read when no arrow is up yet."""
+    global _survey_target, _drawn
+    spots = _survey_spots()
+    index = survey.nearest(spots, _coverage.survey_done, x, y)
+    if index is None:
+        return False
+    lat, lon = survey.latlon(*spots[index], _coverage.origin, _coverage.radius)
+    done = sum(1 for at in range(len(spots)) if at in _coverage.survey_done)
+    # "hold": HERE stays until an SRV fix scans the stop (_survey_visit).
+    _survey_target = {"planet_name": _coverage.body, "latitude": lat, "longitude": lon,
+                      "arrive_m": survey.ARRIVE_M, "hold": True, "survey": index,
+                      "caption": f"scan point {done + 1}/{len(spots)}",
+                      "marked_at": f"survey-{index}"}
+    overlay.start(root, _survey_target, on_stop=_survey_stopped)
+    _drawn = None
+    return True
+
+
+def _survey_stopped():
+    global _survey_target, _drawn
+    _survey_target = None
+    _drawn = None
+
+
+def _survey_visit(lat, lon):
+    """An SRV fix: the scan points within survey.DONE_M are done, and a guide
+    on one of them moves to the nearest one left, or ends."""
+    global _notice
+    spots = _survey_spots()
+    if not spots:
+        return
+    x, y = _coverage.xy(lat, lon)
+    _coverage.survey_done |= survey.reached(spots, x, y)
+    if _survey_guiding() and _survey_target["survey"] in _coverage.survey_done:
+        if not _survey_aim(None, x, y):
+            overlay.stop()
+            _notice = ("all scan points done", time.monotonic() + NOTICE_S)
+
+
 def _remember():
     """Hand the map to the two-second writer when it has changed."""
     global _saved
     state = (_coverage, _coverage.version, _coverage.drop, _coverage.centered, _coverage.border_m,
              _coverage.border_at, _coverage.location, _coverage.system_address,
-             _coverage.body_id)
+             _coverage.body_id, _coverage.survey, len(_coverage.survey_done))
     if state == _saved:
         return
     if _coverage.name is None:
@@ -1261,7 +1358,7 @@ def _hint():
 
 def _layout(side, base=None):
     """(unit, padding, text band, window width, window height) for a map this
-    wide. Five bands: the header over the map, and three hotkey rows plus the
+    wide. Six bands: the header over the map, and four hotkey rows plus the
     distance row under it.
 
     `base` is the side the map would have at 1x. Everything round the map - the
@@ -1272,7 +1369,7 @@ def _layout(side, base=None):
     unit = (base or side) / 240.0
     pad = max(6, round(8 * unit))
     band = max(18, round(22 * unit))
-    return unit, pad, band, side + 2 * pad, side + 5 * band + 2 * pad
+    return unit, pad, band, side + 2 * pad, side + 6 * band + 2 * pad
 
 
 def _place(side, where, rect, base=None):
@@ -1329,10 +1426,11 @@ def _header(status, body, system):
 
 
 def _draw(side, x, y, heading, in_reach, header, marks=(), distances=False, base=None,
-          view=coverage.VIEW_M, ship=False, scan=False):
+          view=coverage.VIEW_M, ship=False, scan=False, stops=()):
     global _photo
     unit, pad, band, width, height = _layout(side, base)
-    image = coverage.render(_coverage, x, y, heading, side, marks, distances, view, base, ship, scan)
+    image = coverage.render(_coverage, x, y, heading, side, marks, distances, view, base, ship, scan,
+                            survey=stops)
     data = io.BytesIO()
     image.save(data, "PNG", compress_level=1)
     _photo = tk.PhotoImage(data=base64.b64encode(data.getvalue()))
@@ -1394,6 +1492,7 @@ def _draw(side, x, y, heading, in_reach, header, marks=(), distances=False, base
         keys_row(1, (hotkey.CENTER, "center"), (hotkey.BORDER, "border"))
     keys_row(2, (hotkey.SIZE, "zoom"), (hotkey.MARK, "bookmark"))
     keys_row(3, (hotkey.TRACE, "plan rigs"), None, tags="plan_rigs")
+    keys_row(4, (hotkey.SURVEY, "scan points"), (hotkey.GUIDE, "guide"))
     if _is_unmapped():
         pass                     # 0 km² painted: the line above says so
     elif in_reach:
